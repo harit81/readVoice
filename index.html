@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PDF Voice Finder</title>
+<style>
+:root{--bg:#e9eaec;--bar:#fff;--fg:#17181a;--mut:#5f6670;--acc:#0b57d0;--bd:#c9ccd1;--hl:rgba(255,213,0,.45);--cur:rgba(255,110,0,.55);
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1012;--bar:#1c1d20;--fg:#ececee;--mut:#9aa0a8;--acc:#8ab4f8;--bd:#3a3c41}}
+:root[data-theme="dark"]{--bg:#0f1012;--bar:#1c1d20;--fg:#ececee;--mut:#9aa0a8;--acc:#8ab4f8;--bd:#3a3c41}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
+#top{flex:none;background:var(--bar);border-bottom:1px solid var(--bd);padding:6px 8px;display:flex;flex-direction:column;gap:6px}
+.r{display:flex;align-items:center;gap:6px}
+button,select,.b{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:7px 11px;cursor:pointer;white-space:nowrap}
+button:focus-visible,.b:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+#q{flex:1;min-width:0;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:7px 10px}
+#cnt{min-width:54px;text-align:center;color:var(--mut)}
+#mic.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+#chips{overflow-x:auto;padding-bottom:2px}
+.chip{display:flex;align-items:center;gap:4px;flex:none;border:1px solid var(--bd);border-radius:14px;padding:2px 4px 2px 10px;max-width:180px}
+.chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.chip button{border:0;background:none;padding:2px 6px;color:var(--mut)}
+#st{color:var(--mut);min-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#docs{flex:1;overflow:auto;position:relative;-webkit-overflow-scrolling:touch;padding:4px 0 40px}
+.fh{margin:14px 8px 4px;font-weight:600;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pg{position:relative;margin:6px auto;background:#fff;box-shadow:0 0 0 1px var(--bd)}
+.pg canvas{display:block}
+.hl{position:absolute;inset:0;pointer-events:none}
+.m{position:absolute;background:var(--hl);mix-blend-mode:multiply}
+.m.c{background:var(--cur);outline:2px solid #ff6e00}
+#empty{margin:40px 20px;text-align:center;color:var(--mut)}
+</style>
+</head>
+<body>
+<header id="top">
+  <div class="r">
+    <label class="b" for="fi">＋ PDF</label>
+    <input id="fi" type="file" accept="application/pdf" multiple hidden>
+    <input id="q" type="search" placeholder="PDFs me dhundho…" enterkeyhint="search" autocomplete="off">
+    <span id="cnt"></span>
+    <button id="pv" aria-label="Pichla match">↑</button>
+    <button id="nx" aria-label="Agla match">↓</button>
+  </div>
+  <div class="r">
+    <button id="mic">🎤 Auto Find: OFF</button>
+    <select id="lang" aria-label="Bolne ki bhasha">
+      <option value="en-IN">English</option>
+      <option value="hi-IN">Hindi</option>
+      <option value="en-US">English (US)</option>
+    </select>
+    <button id="zo" aria-label="Zoom out">−</button>
+    <button id="zi" aria-label="Zoom in">＋</button>
+  </div>
+  <div id="chips" class="r"></div>
+  <div id="st">PDF chuno, fir search karo ya mic ON karke question bolo.</div>
+</header>
+<main id="docs"><div id="empty">Upar “＋ PDF” dabakar ek ya kai PDFs chuno.</div></main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const docs = $('docs');
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+const MIN_SCORE = 0.4;          // voice match kitna strict ho (0 se 1)
+const STOP = new Set(('the a an is are was were be to of in on at for and or what why how when which who whom does do did can could should would tell me about explain define please sir difference between mean means meaning with from this that it its you your we our they their there here as by if so then than into').split(' '));
+const tok = s => (s.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || []).filter(w => w.length > 1 && !STOP.has(w));
+
+let files = [], zoom = 1, idf = new Map();
+let items = [], mi = -1, marks = [], touched = new Set();
+const st = s => { $('st').textContent = s; };
+
+/* ---------- lazy rendering ---------- */
+const obs = new IntersectionObserver(es => es.forEach(e => {
+  const p = e.target._p;
+  p.vis = e.isIntersecting;
+  if (p.vis) renderPage(p);
+  else if (p.rendered) { p.cv.width = 0; p.rendered = false; }
+}), { root: docs, rootMargin: '800px 0px' });
+
+const scaleOf = p => Math.max(0.2, (docs.clientWidth - 16) * zoom / p.w0);
+
+function layoutPage(p) {
+  p.s = scaleOf(p);
+  p.el.style.width = p.w0 * p.s + 'px';
+  p.el.style.height = p.h0 * p.s + 'px';
+  p.rendered = false;
+  if (p.vis) renderPage(p);
+}
+
+async function renderPage(p) {
+  if (p.rendered || p.busy) return;
+  p.busy = true;
+  const s = p.s, dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const vp = p.page.getViewport({ scale: s * dpr });
+  p.cv.width = vp.width; p.cv.height = vp.height;
+  p.cv.style.width = '100%'; p.cv.style.height = '100%';
+  try { await p.page.render({ canvasContext: p.cv.getContext('2d'), viewport: vp }).promise; p.rendered = true; } catch (e) {}
+  p.busy = false;
+  if (p.s !== s && p.vis) renderPage(p);
+}
+
+function relayout() {
+  files.forEach(f => f.pages.forEach(layoutPage));
+  paint();
+}
+
+/* ---------- files ---------- */
+async function addFile(file) {
+  st('Padh raha hoon: ' + file.name + ' …');
+  try {
+    const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const f = { name: file.name, size: file.size, doc, pages: [], els: [] };
+    files.push(f);
+    $('empty')?.remove();
+    const h = document.createElement('div');
+    h.className = 'fh'; h.textContent = file.name;
+    docs.append(h); f.els.push(h); f.head = h;
+    chips();
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      const vp = page.getViewport({ scale: 1 });
+      const tc = await page.getTextContent();
+      const lines = []; let cur = [];
+      const push = () => { if (cur.length) { const t = cur.map(i => i.str).join(''); if (t.trim()) lines.push({ text: t, items: cur }); cur = []; } };
+      for (const it of tc.items) {
+        cur.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height || 10 });
+        if (it.hasEOL) push();
+      }
+      push();
+      const el = document.createElement('div'); el.className = 'pg';
+      const cv = document.createElement('canvas'), hl = document.createElement('div'); hl.className = 'hl';
+      el.append(cv, hl); docs.append(el); f.els.push(el);
+      const p = { f, n, page, vp, el, cv, hl, w0: vp.width, h0: vp.height, lines };
+      lines.forEach(l => { l.p = p; l.f = f; });
+      el._p = p; f.pages.push(p);
+      layoutPage(p); obs.observe(el);
+    }
+    rebuildIdf();
+    st('Ready: ' + files.length + ' PDF, ' + totalLines() + ' lines index hui' + (totalLines() ? '' : ' (scanned PDF? text nahi mila)'));
+  } catch (err) { st('Error (' + file.name + '): ' + err.message); }
+}
+
+function removeFile(f) {
+  f.els.forEach(el => { if (el._p) obs.unobserve(el); el.remove(); });
+  files = files.filter(x => x !== f);
+  items = []; marks = []; mi = -1; $('cnt').textContent = '';
+  rebuildIdf(); chips();
+  if (!files.length) docs.innerHTML = '<div id="empty">Upar “＋ PDF” dabakar ek ya kai PDFs chuno.</div>';
+  st(files.length + ' PDF khuli hain');
+}
+
+function chips() {
+  const box = $('chips'); box.replaceChildren();
+  files.forEach(f => {
+    const c = document.createElement('div'); c.className = 'chip';
+    const n = document.createElement('span'); n.textContent = f.name; n.title = f.name;
+    n.onclick = () => docs.scrollTo({ top: f.head.offsetTop - 4, behavior: 'smooth' });
+    const x = document.createElement('button'); x.textContent = '×'; x.setAttribute('aria-label', 'Hatao: ' + f.name);
+    x.onclick = () => removeFile(f);
+    c.append(n, x); box.append(c);
+  });
+}
+
+const allLines = () => files.flatMap(f => f.pages.flatMap(p => p.lines));
+const totalLines = () => allLines().length;
+
+function rebuildIdf() {
+  const df = new Map(); let total = 0;
+  files.forEach(f => {
+    const L = f.pages.flatMap(p => p.lines);
+    L.forEach((l, i) => {
+      l.set = new Set(tok(l.text + ' ' + (L[i + 1] ? L[i + 1].text : '')));
+      total++; l.set.forEach(w => df.set(w, (df.get(w) || 0) + 1));
+    });
+  });
+  idf = new Map(); df.forEach((c, w) => idf.set(w, Math.log(1 + total / c)));
+}
+
+/* ---------- highlights + navigation ---------- */
+function rectsFor(l, s, e) {
+  const out = []; let off = 0;
+  for (const it of l.items) {
+    const len = it.str.length, a = Math.max(s, off), b = Math.min(e, off + len);
+    if (len && b > a) {
+      const x0 = it.x + it.w * (a - off) / len, x1 = it.x + it.w * (b - off) / len;
+      const r = l.p.vp.convertToViewportRectangle([x0, it.y, x1, it.y + it.h]);
+      out.push({ p: l.p, x0: Math.min(r[0], r[2]), y0: Math.min(r[1], r[3]), x1: Math.max(r[0], r[2]), y1: Math.max(r[1], r[3]) });
+    }
+    off += len;
+  }
+  return out;
+}
+
+function paint() {
+  touched.forEach(p => p.hl.replaceChildren()); touched.clear();
+  marks.forEach(m => {
+    const d = document.createElement('div');
+    d.className = 'm' + (m.cur ? ' c' : '');
+    d.style.cssText = `left:${m.x0 * m.p.s}px;top:${m.y0 * m.p.s}px;width:${(m.x1 - m.x0) * m.p.s}px;height:${(m.y1 - m.y0) * m.p.s}px`;
+    m.p.hl.append(d); touched.add(m.p);
+  });
+}
+
+function go(i) {
+  if (!items.length) return;
+  mi = ((i % items.length) + items.length) % items.length;
+  marks = []; let first = null;
+  items.forEach((it, k) => {
+    if (k > 400 && k !== mi) return;            // bahut zyada highlight na ho
+    const rs = rectsFor(it.l, it.s, it.e);
+    rs.forEach(r => { r.cur = k === mi; marks.push(r); });
+    if (k === mi) first = rs[0] || { p: it.l.p, y0: 0 };
+  });
+  paint();
+  const p = first.p;
+  docs.scrollTo({ top: p.el.offsetTop + first.y0 * p.s - docs.clientHeight / 3, behavior: 'smooth' });
+  $('cnt').textContent = (mi + 1) + ' / ' + items.length;
+  return items[mi];
+}
+
+function clearAll() { items = []; marks = []; mi = -1; paint(); $('cnt').textContent = ''; }
+
+/* ---------- Ctrl+F jaisa text search (sabhi PDFs me) ---------- */
+let timer;
+function textSearch() {
+  const q = $('q').value.trim().toLowerCase();
+  if (!q) return clearAll();
+  items = [];
+  allLines().forEach(l => {
+    const t = l.text.toLowerCase(); let i = t.indexOf(q);
+    while (i >= 0) { items.push({ l, s: i, e: i + q.length }); i = t.indexOf(q, i + q.length); }
+  });
+  if (!items.length) { marks = []; paint(); $('cnt').textContent = 'No match'; return; }
+  go(0);
+  st(items.length + ' match, ' + new Set(items.map(x => x.l.f)).size + ' PDF me');
+}
+$('q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(textSearch, 200); });
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(mi + (e.shiftKey ? -1 : 1)); } });
+$('nx').onclick = () => go(mi + 1);
+$('pv').onclick = () => go(mi - 1);
+
+/* ---------- voice (sabhi PDFs me best matches) ---------- */
+function voiceMatch(q) {
+  const qt = [...new Set(tok(q))];
+  const L = allLines();
+  if (!qt.length || !L.length) return [];
+  const total = qt.reduce((s, w) => s + (idf.get(w) || 1), 0);
+  const scored = [];
+  L.forEach(l => {
+    let s = 0; qt.forEach(w => { if (l.set.has(w)) s += idf.get(w) || 1; });
+    s /= total; if (s >= MIN_SCORE) scored.push({ l, s });
+  });
+  scored.sort((a, b) => b.s - a.s);
+  const best = scored.length ? scored[0].s : 0, seen = new Set(), out = [];
+  for (const { l, s } of scored) {
+    if (s < best * 0.6) break;                  // bahut kamzor matches chhod do
+    const key = l.f.name + '|' + l.text;
+    if (seen.has(key)) continue; seen.add(key);
+    out.push({ l, s: 0, e: l.text.length });
+  }
+  return out;
+}
+
+function heard(text) {
+  if (text.length < 4) return;
+  const hits = voiceMatch(text);
+  if (!hits.length) { st('“' + text + '” → match nahi mila'); return; }
+  $('q').value = '';
+  items = hits;
+  const it = go(0);
+  st('“' + text + '” → ' + (files.length > 1 ? it.l.f.name + ', ' : '') + 'page ' + it.l.p.n);
+}
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, on = false;
+function micUI() { $('mic').textContent = '🎤 Auto Find: ' + (on ? 'ON' : 'OFF'); $('mic').classList.toggle('on', on); }
+function startVoice() {
+  if (!SR) { st('Is browser me voice support nahi hai. Android par Chrome use karo.'); return; }
+  rec = new SR();
+  rec.lang = $('lang').value; rec.continuous = true; rec.interimResults = false;
+  rec.onresult = e => heard(e.results[e.results.length - 1][0].transcript.trim());
+  rec.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      on = false; micUI();
+      st('Mic permission nahi mili. Page ko seedha Chrome me kholo aur mic allow karo.');
+    }
+  };
+  rec.onend = () => { if (on) { try { rec.start(); } catch (_) {} } };
+  on = true; micUI(); st('Listening…');
+  try { rec.start(); } catch (_) {}
+}
+function stopVoice() { on = false; micUI(); if (rec) { try { rec.stop(); } catch (_) {} } st('Auto Find OFF'); }
+$('mic').onclick = () => (on ? stopVoice() : startVoice());
+$('lang').onchange = () => { if (on) { stopVoice(); startVoice(); } };
+
+/* ---------- zoom, files ---------- */
+$('zi').onclick = () => { zoom = Math.min(3, zoom + 0.25); relayout(); };
+$('zo').onclick = () => { zoom = Math.max(0.5, zoom - 0.25); relayout(); };
+let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(relayout, 200); });
+
+$('fi').onchange = async e => {
+  const fl = [...e.target.files]; e.target.value = '';
+  for (const file of fl) {
+    if (files.some(f => f.name === file.name && f.size === file.size)) continue;
+    await addFile(file);
+  }
+};
+</script>
+</body>
+</html>
