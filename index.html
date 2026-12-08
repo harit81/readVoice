@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>PDF Find &amp; Read</title>
-<meta name="claude:search" content="Phone par kai PDF files ek saath kholne wala reader. Normal search aur bracket ( ) ke andar search, agla/pichla match, zoom, aur match wali line se agle sawal tak read aloud. Light aur dark dono theme.">
+<meta name="claude:search" content="Phone par kai PDF files ek saath kholne wala reader. Normal search aur bracket ( ) ke andar search, agla/pichla match, zoom, aur match wali line se agle sawal tak read aloud. Kholi hui files page refresh ke baad bhi wapas aa jati hain. Light aur dark dono theme.">
 <style>
 :root{--bg:#e9eaec;--bar:#fff;--fg:#17181a;--mut:#5f6670;--acc:#0b57d0;--bd:#c9ccd1;--hl:rgba(255,213,0,.45);--cur:rgba(255,110,0,.55);
 box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -110,10 +110,11 @@ async function renderPage(p) {
 function relayout() { files.forEach(f => f.pages.forEach(layoutPage)); paint(); }
 
 /* ---------- files ---------- */
-async function addFile(file) {
+async function addFile(file, fromStore) {
   st('Padh raha hoon: ' + file.name + ' …');
   try {
     const doc = await pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    if (!fromStore) dbPut(file);            // refresh par wapas khulne ke liye save
     const f = { name: file.name, size: file.size, doc, pages: [], els: [], L: [] };
     files.push(f);
     $('empty')?.remove();
@@ -148,7 +149,7 @@ async function addFile(file) {
 function removeFile(f) {
   f.els.forEach(el => { if (el._p) obs.unobserve(el); el.remove(); });
   files = files.filter(x => x !== f);
-  stopRead(); clearAll(); chips();
+  dbDel(f); stopRead(); clearAll(); chips();
   if (!files.length) docs.innerHTML = '<div id="empty">Upar “＋ PDF” dabakar ek ya kai PDFs chuno.</div>';
   st(files.length + ' PDF khuli hain');
 }
@@ -319,6 +320,34 @@ function pauseRead() {      // Android par pause bharosemand nahi, isliye cancel
 }
 $('rd').onclick = () => (reading ? stopRead() : startRead());
 $('rp').onclick = pauseRead;
+
+/* ---------- refresh par files yaad rakhna (IndexedDB) ---------- */
+let dbp = null;
+function db() {
+  if (!dbp) dbp = new Promise((res, rej) => {
+    try {
+      const r = indexedDB.open('pdf-find-read', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('files', { keyPath: 'key' });
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    } catch (e) { rej(e); }
+  });
+  return dbp;
+}
+const dbDo = (mode, fn) => db().then(d => new Promise((res, rej) => {
+  const tx = d.transaction('files', mode), req = fn(tx.objectStore('files'));
+  tx.oncomplete = () => res(req && req.result); tx.onerror = () => rej(tx.error);
+})).catch(() => null);
+const dbPut = file => dbDo('readwrite', s => s.put({ key: file.name + '|' + file.size, name: file.name, size: file.size, blob: file, t: Date.now() }));
+const dbDel = f => dbDo('readwrite', s => s.delete(f.name + '|' + f.size));
+const dbAll = () => dbDo('readonly', s => s.getAll());
+
+(async () => {            // page khulte hi pichli files wapas kholo
+  const all = await dbAll();
+  if (!all || !all.length) return;
+  all.sort((a, b) => a.t - b.t);
+  for (const r of all) await addFile(new File([r.blob], r.name, { type: 'application/pdf' }), true);
+})();
 
 /* ---------- zoom, files ---------- */
 $('zi').onclick = () => { zoom = Math.min(3, zoom + 0.25); relayout(); };
