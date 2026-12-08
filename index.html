@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>PDF Find &amp; Read</title>
-<meta name="claude:search" content="Phone par kai PDF files ek saath kholne wala reader. Normal search aur bracket ( ) ke andar search, agla/pichla match, zoom, aur match wali line se agle sawal tak read aloud. Kholi hui files page refresh ke baad bhi wapas aa jati hain. Light aur dark dono theme.">
+<meta name="claude:search" content="Phone par kai PDF files ek saath kholne wala reader. Normal search aur bracket ( ) ke andar search, agla/pichla match, zoom, aur match wali line se agle sawal tak read aloud. Kholi hui files page refresh ke baad bhi wapas aa jati hain. External keyboard shortcuts (Alt+O, Alt+F, Alt+B, F3, Alt+R). Light aur dark dono theme.">
 <style>
 :root{--bg:#e9eaec;--bar:#fff;--fg:#17181a;--mut:#5f6670;--acc:#0b57d0;--bd:#c9ccd1;--hl:rgba(255,213,0,.45);--cur:rgba(255,110,0,.55);
 box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -34,6 +34,7 @@ input[type=search],#qb{flex:1;min-width:0;font:inherit;color:var(--fg);backgroun
 .m{position:absolute;background:var(--hl);mix-blend-mode:multiply}
 .m.c{background:var(--cur);outline:2px solid #ff6e00}
 #empty{margin:40px 20px;text-align:center;color:var(--mut)}
+#docs:focus{outline:none}
 </style>
 </head>
 <body>
@@ -60,9 +61,9 @@ input[type=search],#qb{flex:1;min-width:0;font:inherit;color:var(--fg);backgroun
     <button id="zi" aria-label="Zoom in">＋</button>
   </div>
   <div id="chips" class="r"></div>
-  <div id="st">＋ PDF se files chuno, fir search karo.</div>
+  <div id="st">＋ PDF se files chuno, fir search karo. Keyboard: Alt+O, Alt+F, Alt+B, F3, Alt+R.</div>
 </header>
-<main id="docs"><div id="empty">Upar “＋ PDF” dabakar ek ya kai PDFs chuno.</div></main>
+<main id="docs" tabindex="-1"><div id="empty">Upar “＋ PDF” dabakar ek ya kai PDFs chuno.</div></main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
@@ -348,6 +349,33 @@ const dbAll = () => dbDo('readonly', s => s.getAll());
   all.sort((a, b) => a.t - b.t);
   for (const r of all) await addFile(new File([r.blob], r.name, { type: 'application/pdf' }), true);
 })();
+
+/* ---------- external keyboard shortcuts ---------- */
+function focusSearch(k) {
+  if (k === 'b') { qb.focus(); qb.setSelectionRange(1, qb.value.length - 1); }
+  else { qa.focus(); qa.select(); }
+}
+document.addEventListener('keydown', e => {
+  const combo = [e.ctrlKey || e.metaKey ? 'Ctrl' : '', e.altKey ? 'Alt' : '', e.shiftKey ? 'Shift' : '', e.code].filter(Boolean).join('+');
+  let done = true;
+  switch (combo) {
+    case 'Alt+KeyO': case 'Ctrl+KeyO': $('fi').click(); break;                 // PDF jodo
+    case 'Alt+KeyF': case 'Ctrl+KeyF': focusSearch('n'); break;               // normal search
+    case 'Alt+KeyB': case 'Ctrl+Shift+KeyF': focusSearch('b'); break;         // ( ) search
+    case 'F3': go(mi + 1); break;                                             // agla match
+    case 'Shift+F3': go(mi - 1); break;                                       // pichla match
+    case 'Alt+KeyR': reading ? stopRead() : startRead(); break;               // read aloud on/off
+    case 'Alt+KeyP': pauseRead(); break;                                      // pause / resume
+    case 'Alt+Equal': case 'Alt+NumpadAdd': $('zi').click(); break;           // zoom in
+    case 'Alt+Minus': case 'Alt+NumpadSubtract': $('zo').click(); break;      // zoom out
+    case 'Escape':                                                            // search box se PDF par wapas
+      if (document.activeElement === qa || document.activeElement === qb) { document.activeElement.blur(); docs.focus(); }
+      else done = false;
+      break;
+    default: done = false;
+  }
+  if (done) e.preventDefault();
+});
 
 /* ---------- zoom, files ---------- */
 $('zi').onclick = () => { zoom = Math.min(3, zoom + 0.25); relayout(); };
