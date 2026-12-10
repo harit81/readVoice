@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>PDF Find &amp; Read</title>
-<meta name="claude:search" content="Phone par kai PDF files ek saath kholne wala reader. Normal search aur bracket ( ) ke andar search, agla/pichla match, zoom, aur match wali line se agle sawal tak read aloud. Kholi hui files page refresh ke baad bhi wapas aa jati hain. External keyboard shortcuts (Alt+O, Alt+F, Alt+B, F3, Alt+R). Chhota ek-line toolbar jo landscape me bhi ek line me aata hai, aur fullscreen button. Light aur dark dono theme.">
+<meta name="claude:search" content="Phone par kai PDF files ek saath kholne wala reader. Normal search aur bracket ( ) ke andar search, agla/pichla match, zoom, aur match wali line se agle sawal tak read aloud. Kholi hui files page refresh ke baad bhi wapas aa jati hain. External keyboard shortcuts (Alt+O, Alt+F, Alt+B, F3, Alt+R, aur Alt+arrow keys se scroll). Chhota ek-line toolbar jo landscape me bhi ek line me aata hai, aur fullscreen button. Light aur dark dono theme.">
 <style>
 :root{--bg:#e9eaec;--bar:#fff;--fg:#17181a;--mut:#5f6670;--acc:#0b57d0;--bd:#c9ccd1;--hl:rgba(255,213,0,.45);--cur:rgba(255,110,0,.55);
 box-sizing:border-box;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)}
@@ -65,7 +65,7 @@ body[data-info="0"] #info{display:none}
       <button id="rd" aria-label="Read aloud">▶</button>
       <button id="rp" aria-label="Pause ya resume">⏸</button>
       <select id="rs" aria-label="Padhne ki speed">
-        <option value="0.8">0.8x</option><option value="1" selected>1x</option>
+        <option value="0.5">0.5x</option><option value="0.6">0.6x</option><option value="0.7">0.7x</option><option value="0.8">0.8x</option><option value="1" selected>1x</option>
         <option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option>
       </select>
       <button id="zo" aria-label="Zoom out">A−</button>
@@ -386,6 +386,14 @@ document.addEventListener('keydown', e => {
     case 'Alt+KeyR': reading ? stopRead() : startRead(); break;               // read aloud on/off
     case 'Alt+KeyP': pauseRead(); break;                                      // pause / resume
     case 'Alt+Equal': case 'Alt+NumpadAdd': $('zi').click(); break;           // zoom in
+    case 'Alt+ArrowDown': docs.scrollBy({ top: 140, behavior: 'smooth' }); break;               // thoda neeche
+    case 'Alt+ArrowUp': docs.scrollBy({ top: -140, behavior: 'smooth' }); break;                // thoda upar
+    case 'Alt+ArrowRight': docs.scrollBy({ left: 140, behavior: 'smooth' }); break;             // zoom ke baad right
+    case 'Alt+ArrowLeft': docs.scrollBy({ left: -140, behavior: 'smooth' }); break;             // zoom ke baad left
+    case 'Alt+PageDown': docs.scrollBy({ top: docs.clientHeight * 0.9, behavior: 'smooth' }); break;   // ek screen neeche
+    case 'Alt+PageUp': docs.scrollBy({ top: -docs.clientHeight * 0.9, behavior: 'smooth' }); break;    // ek screen upar
+    case 'Alt+Home': docs.scrollTo({ top: 0, behavior: 'smooth' }); break;                      // sabse upar
+    case 'Alt+End': docs.scrollTo({ top: docs.scrollHeight, behavior: 'smooth' }); break;       // sabse neeche
     case 'Alt+Minus': case 'Alt+NumpadSubtract': $('zo').click(); break;      // zoom out
     case 'Escape':                                                            // search box se PDF par wapas
       if (document.activeElement === qa || document.activeElement === qb) { document.activeElement.blur(); docs.focus(); }
