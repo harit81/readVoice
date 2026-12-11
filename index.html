@@ -33,7 +33,10 @@ body[data-info="0"] #info{display:none}
 #st{flex:1;min-width:0;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 @media (orientation:landscape) and (max-height:520px){
   #bar{flex-wrap:nowrap}
-  #gs{flex:1 1 auto}
+  #gs{flex:0 0 auto}
+  #gs input{flex:0 1 82px;padding:2px 5px;font-size:12px}
+  #pv,#nx,#rd,#rp{padding:6px 13px;font-size:18px;min-width:42px}
+  #bar{overflow-x:auto}
   #ga{flex:0 0 auto;justify-content:flex-start}
   #info{display:none}
   body[data-info="1"] #info{display:flex}
